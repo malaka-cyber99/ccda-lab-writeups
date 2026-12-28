@@ -26,9 +26,13 @@ I downloaded the raw email (`Password Reset for Your Microsoft Account.eml`, MIM
 
 > I read the file as **plain text**, not in a mail client. Opening it in Thunderbird or Outlook could load remote content or tracking pixels and tell the attacker the email was opened.
 
+![TheHive case attachment](images/01-thehive-attachment.png)
+
 ```bash
 cat "Password Reset for Your Microsoft Account.eml"
 ```
+
+![Raw email headers in the terminal](images/01-eml-headers.png)
 
 ### Step 2: Examine the sender
 ```
@@ -71,6 +75,8 @@ I pasted the headers into the **MXToolbox Email Header Analyzer**.
 | DKIM Alignment | ❌ Fail |
 | **DMARC Compliant** | ❌ **Fail** |
 
+![MXToolbox header analysis: all checks failed](images/01-mxtoolbox.png)
+
 **Interpretation:** DMARC needs SPF *or* DKIM to pass **and** to align with the `From` domain. Nothing passed, so the message is **unauthenticated**. Legitimate Microsoft mail passes all of these.
 
 ### Step 6: Analyse the content
@@ -97,6 +103,8 @@ I looked up the URL on **VirusTotal**. I submitted it for lookup only and never 
 | Tags | `phishing`, `blocked-waf` |
 | Resolved IP | `104.18.95.41` (shared **Cloudflare** infrastructure) |
 | Current behaviour | Redirects to a Cloudflare challenge page, so the content has likely been blocked or taken down |
+
+![VirusTotal URL report: 12/93 detections](images/01-virustotal.png)
 
 > **Note:** 81 vendors reported "clean". That doesn't mean safe, because many vendors have no data on a given URL. Several reputable vendors agreeing on *phishing* is enough to classify it as **malicious**.
 
