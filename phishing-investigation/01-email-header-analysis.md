@@ -43,9 +43,24 @@ Message-Id: <20231228034239.1F74840704@BT-EMP01>
 
 | Observation | Why it matters |
 |---|---|
-| Sender domain is `microsoft.xyz`, not `microsoft.com` | **Lookalike domain**: cheap `.xyz` registration that abuses the Microsoft brand |
-| `Return-Path` matches `From` | The attacker controls this domain end to end. It's not a forged display name on a real domain |
+| Sender domain is `microsoft.xyz`, not Microsoft's usual `microsoft.com` | An unusual sending domain for a "Microsoft" password reset |
+| `Return-Path` matches `From` | Both were simply written by the sender. The SMTP envelope and headers aren't verified by default (see Step 5) |
 | `Message-Id` host is `BT-EMP01` | Real Microsoft mail carries Microsoft infrastructure in the Message-ID |
+
+**Who owns `microsoft.xyz`?** I checked before assuming it was attacker infrastructure:
+
+```bash
+whois microsoft.xyz | grep -iE "registrar:|registrant organization|creation date|name server"
+```
+
+| WHOIS / reputation data | Meaning |
+|---|---|
+| Registrar: **MarkMonitor Inc.** | A brand-protection registrar used by large enterprises |
+| Name servers: **`*.azure-dns.*`** | Microsoft's own Azure DNS service |
+| Created: **2014** | A long-standing domain. Throwaway phishing domains are usually days or weeks old |
+| VirusTotal: **0/92** (1 vendor: *Suspicious*), tagged `top-1M` | Not known as malicious infrastructure |
+
+**Conclusion:** `microsoft.xyz` is very likely a **defensive registration owned by Microsoft**. The registrant is privacy-redacted, so this is a strong inference rather than proof. The attacker didn't register it. They **spoofed** a Microsoft-owned domain in the `From` and `Return-Path` headers, which is why every authentication check fails (Step 5).
 
 ### Step 3: Identify the recipient
 ```
@@ -115,7 +130,8 @@ I looked up the URL on **VirusTotal**. I submitted it for lookup only and never 
 | Field | Value |
 |---|---|
 | **Impersonated brand** | Microsoft |
-| **Sender** | `password-reset@microsoft[.]xyz` |
+| **Sender** | `password-reset@microsoft[.]xyz` (**spoofed**: domain likely Microsoft-owned) |
+| **Sender domain reputation** | Suspicious (VirusTotal 0/92, 1 vendor flags it as *Suspicious*) |
 | **Recipient** | `bt-emp01@localhost` |
 | **Authentication** | SPF ❌ DKIM ❌ DMARC ❌ |
 | **List of URLs** | `hxxps://pub-24defbba853941b19704c31f31081a4d[.]r2[.]dev/owai[.]htm` |
@@ -128,32 +144,34 @@ I looked up the URL on **VirusTotal**. I submitted it for lookup only and never 
 ### Indicators of Compromise (defanged)
 | Type | Indicator | Action |
 |---|---|---|
-| Domain | `microsoft[.]xyz` | Block at email gateway |
-| Email | `password-reset@microsoft[.]xyz` | Block sender |
 | URL | `hxxps://pub-24defbba853941b19704c31f31081a4d[.]r2[.]dev/owai[.]htm` | Block at web proxy / DNS filter |
+| Email (spoofed) | `password-reset@microsoft[.]xyz` | Quarantine mail using this sender that **fails DMARC** |
+| Subject | `Password Reset for Your Microsoft Account` | Hunt for other copies in mail logs |
 
-> ⚠️ I deliberately did **not** list `104.18.95.41` as a blockable IOC. It's a shared Cloudflare address, and blocking it would disrupt many legitimate websites.
+> ⚠️ I deliberately did **not** list these as blockable IOCs:
+> - **`104.18.95.41`**: a shared Cloudflare address. Blocking it would disrupt many legitimate websites.
+> - **`microsoft[.]xyz` (whole domain)**: it's likely owned by Microsoft and was only spoofed. The right control is enforcing **DMARC** (reject or quarantine unauthenticated mail), not blocking a legitimate company's domain.
 
 ### MITRE ATT&CK Mapping
 | Technique | ID |
 |---|---|
 | Phishing: Spearphishing Link | T1566.002 |
 | Phishing for Information: Spearphishing Link | T1598.003 |
-| Acquire Infrastructure: Domains (lookalike domain) | T1583.001 |
+| Impersonation (spoofed Microsoft sender) | T1656 |
 | Acquire Infrastructure: Web Services (Cloudflare R2 hosting) | T1583.006 |
 
 ---
 
 ## 4. Verdict
 
-**True Positive: Credential Phishing.** The email impersonates Microsoft from a lookalike domain, fails every sender-authentication check, and links to a VirusTotal-confirmed phishing page that is likely an OWA credential harvester.
+**True Positive: Credential Phishing.** The email impersonates Microsoft by spoofing a Microsoft-owned domain, fails every sender-authentication check, and links to a VirusTotal-confirmed phishing page that is likely an OWA credential harvester.
 
 ---
 
 ## 5. Recommended Response
 
-1. **Contain:** block the domain, sender and URL at the email gateway and web proxy.
-2. **Scope:** search mail logs for other recipients of mail from `microsoft[.]xyz` or containing the R2 URL, and purge it from every mailbox.
+1. **Contain:** block the phishing URL at the web proxy / DNS filter, and make sure the mail gateway **enforces DMARC** so spoofed mail is rejected or quarantined.
+2. **Scope:** search mail logs for other messages with this sender, subject or R2 URL, and purge them from every mailbox.
 3. **Check for compromise:** review proxy and DNS logs to see whether Emp01 (or anyone else) visited the URL.
 4. **If the link was clicked:** reset the user's password right away, revoke active sessions, enforce MFA, and review sign-in logs for unusual activity.
 5. **Awareness:** brief the user and report the URL to Cloudflare's abuse team.
@@ -162,7 +180,7 @@ I looked up the URL on **VirusTotal**. I submitted it for lookup only and never 
 
 ## 6. Lessons Learned
 
-- **Check the real domain, not the display name.** `microsoft.xyz` ≠ `microsoft.com`.
+- **Verify before you assume.** I first took `microsoft.xyz` for an attacker-registered lookalike. WHOIS (MarkMonitor, Azure DNS, registered 2014) showed it's almost certainly Microsoft's own defensive registration, which was **spoofed**. The verdict didn't change, but the IOCs and recommended controls did.
 - **SPF/DKIM/DMARC results are strong evidence.** A DMARC fail on a "Microsoft" email is a major red flag.
 - **Never open suspicious links or emails directly.** Read the `.eml` as text and use reputation services (VirusTotal) for URLs.
 - **Not every IP is an IOC.** Shared CDN/cloud IPs must not be blocked.
