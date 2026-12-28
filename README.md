@@ -16,7 +16,7 @@ Each write-up follows a real SOC analyst workflow, **alert → evidence collecti
 | 01 | Email Header Analysis | ✅ True Positive: Credential Phishing | [Read](phishing-investigation/01-email-header-analysis.md) |
 | 02 | Credential Phishing Investigation | ✅ True Positive: Credential Phishing | [Read](phishing-investigation/02-credential-phishing.md) |
 | 03 | Suspicious Attachment Phishing Investigation | ✅ True Positive: Malicious PDF | [Read](phishing-investigation/03-suspicious-attachment-phishing.md) |
-| 04 | Suspicious Macros Phishing Investigation | ⏳ Coming soon | |
+| 04 | Suspicious Macros Phishing Investigation | ✅ True Positive: Macro → Reverse Shell | [Read](phishing-investigation/04-macro-phishing.md) |
 
 ### 🌐 Web Attack Investigation
 ⏳ Coming soon
@@ -40,6 +40,7 @@ Each write-up follows a real SOC analyst workflow, **alert → evidence collecti
 - Evidence integrity with SHA256 hashing, and domain ownership checks with WHOIS
 - Static PDF malware analysis (`pdfid`, `pdf-parser`) and safe MIME attachment extraction
 - IP reputation analysis (VirusTotal, AbuseIPDB)
+- Office macro analysis (`olevba`) and Base64 PowerShell payload decoding
 - Incident case management in **TheHive**
 - IOC extraction and defanging
 - **MITRE ATT&CK** mapping
