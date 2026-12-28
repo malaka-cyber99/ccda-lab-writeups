@@ -1,0 +1,165 @@
+# Case 01: Microsoft Password-Reset Phishing (Email Header Analysis)
+
+| Field | Detail |
+|---|---|
+| **Case type** | Phishing investigation: email header analysis |
+| **Severity** | Medium |
+| **Verdict** | ✅ True Positive: Credential Phishing |
+| **Environment** | CyberWarFare Labs CCDA cyber range (TheHive 5 incident management) |
+| **Tools** | TheHive, Kali Linux (`cat`, `grep`), MXToolbox Email Header Analyzer, VirusTotal |
+| **Analyst** | Malaka ([@malaka-cyber99](https://github.com/malaka-cyber99)) |
+
+---
+
+## 1. Scenario
+
+A user mailbox (`bt-emp01`) received an email that claimed to come from Microsoft and asked the user to reset their account password. An alert was raised in TheHive as **"Email Spoofing Activity detected"**, with the original message attached as an `.eml` file.
+
+**Goal:** decide whether the email is legitimate, identify its real source and any malicious indicators, and recommend containment.
+
+---
+
+## 2. Investigation Steps
+
+### Step 1: Collect the evidence
+I downloaded the raw email (`Password Reset for Your Microsoft Account.eml`, MIME type `message/rfc822`) from the case's **Attachments** tab in TheHive.
+
+> I read the file as **plain text**, not in a mail client. Opening it in Thunderbird or Outlook could load remote content or tracking pixels and tell the attacker the email was opened.
+
+```bash
+cat "Password Reset for Your Microsoft Account.eml"
+```
+
+### Step 2: Examine the sender
+```
+Return-Path: <password-reset@microsoft.xyz>
+From: password-reset@microsoft.xyz
+Message-Id: <20231228034239.1F74840704@BT-EMP01>
+```
+
+| Observation | Why it matters |
+|---|---|
+| Sender domain is `microsoft.xyz`, not `microsoft.com` | **Lookalike domain**: cheap `.xyz` registration that abuses the Microsoft brand |
+| `Return-Path` matches `From` | The attacker controls this domain end to end. It's not a forged display name on a real domain |
+| `Message-Id` host is `BT-EMP01` | Real Microsoft mail carries Microsoft infrastructure in the Message-ID |
+
+### Step 3: Identify the recipient
+```
+X-Original-To: bt-emp01@localhost
+Delivered-To: bt-emp01@localhost
+```
+The receiving mail server writes both fields, so they're reliable. There's no `To:` header, but the body also references `emp01@localhost`, which confirms **Emp01** as the target.
+
+### Step 4: Trace the delivery path
+```
+Received: from localhost (localhost [127.0.0.1])
+        by BT-EMP01 (Postfix) with ESMTP id 1F74840704
+        for <bt-emp01@localhost>; Thu, 28 Dec 2023 09:12:27 +0530 (IST)
+```
+- There is only **one hop**, from `127.0.0.1` (localhost), with a relay delay of 0 seconds.
+- The message was injected **locally** in the lab environment, so there's **no external originating IP** to attribute.
+- In a production incident, I would read the `Received:` chain **bottom to top** to find the first external hop.
+
+### Step 5: Check sender authentication (SPF / DKIM / DMARC)
+I pasted the headers into the **MXToolbox Email Header Analyzer**.
+
+| Check | Result |
+|---|---|
+| SPF Authenticated | ❌ Fail |
+| SPF Alignment | ❌ Fail |
+| DKIM Authenticated | ❌ Fail (no `DKIM-Signature` header present) |
+| DKIM Alignment | ❌ Fail |
+| **DMARC Compliant** | ❌ **Fail** |
+
+**Interpretation:** DMARC needs SPF *or* DKIM to pass **and** to align with the `From` domain. Nothing passed, so the message is **unauthenticated**. Legitimate Microsoft mail passes all of these.
+
+### Step 6: Analyse the content
+The body uses classic social-engineering techniques:
+- **Generic greeting** ("Dear Emp01")
+- **Pretext** of a password reset the user never requested
+- **Call to action**: a "Password Reset Link"
+- **Odd sign-off** ("Team Microsoft")
+
+Embedded link (defanged):
+```
+hxxps://pub-24defbba853941b19704c31f31081a4d[.]r2[.]dev/owai[.]htm
+```
+- `*.r2.dev` is **Cloudflare R2** public object storage. It's free, anonymous and commonly abused to host phishing kits.
+- `owai.htm` suggests an **Outlook Web Access (OWA)** themed fake login page built to harvest credentials.
+
+### Step 7: Check URL reputation
+I looked up the URL on **VirusTotal**. I submitted it for lookup only and never opened it in a browser.
+
+| Result | Detail |
+|---|---|
+| Detections | **12 / 93** vendors |
+| Verdicts | Phishing / Malicious (e.g. Kaspersky, ESET, BitDefender, Sophos, Netcraft) |
+| Tags | `phishing`, `blocked-waf` |
+| Resolved IP | `104.18.95.41` (shared **Cloudflare** infrastructure) |
+| Current behaviour | Redirects to a Cloudflare challenge page, so the content has likely been blocked or taken down |
+
+> **Note:** 81 vendors reported "clean". That doesn't mean safe, because many vendors have no data on a given URL. Several reputable vendors agreeing on *phishing* is enough to classify it as **malicious**.
+
+---
+
+## 3. Findings
+
+| Field | Value |
+|---|---|
+| **Impersonated brand** | Microsoft |
+| **Sender** | `password-reset@microsoft[.]xyz` |
+| **Recipient** | `bt-emp01@localhost` |
+| **Authentication** | SPF ❌ DKIM ❌ DMARC ❌ |
+| **List of URLs** | `hxxps://pub-24defbba853941b19704c31f31081a4d[.]r2[.]dev/owai[.]htm` |
+| **List of IPs** | NA (only `127.0.0.1`. The Cloudflare IP is shared hosting and not attacker-owned) |
+| **URL reputation** | **Malicious** |
+| **Attachment type** | NA |
+| **Attachment reputation** | NA |
+| **Mail categorization** | **Phishing** |
+
+### Indicators of Compromise (defanged)
+| Type | Indicator | Action |
+|---|---|---|
+| Domain | `microsoft[.]xyz` | Block at email gateway |
+| Email | `password-reset@microsoft[.]xyz` | Block sender |
+| URL | `hxxps://pub-24defbba853941b19704c31f31081a4d[.]r2[.]dev/owai[.]htm` | Block at web proxy / DNS filter |
+
+> ⚠️ I deliberately did **not** list `104.18.95.41` as a blockable IOC. It's a shared Cloudflare address, and blocking it would disrupt many legitimate websites.
+
+### MITRE ATT&CK Mapping
+| Technique | ID |
+|---|---|
+| Phishing: Spearphishing Link | T1566.002 |
+| Phishing for Information: Spearphishing Link | T1598.003 |
+| Acquire Infrastructure: Domains (lookalike domain) | T1583.001 |
+| Acquire Infrastructure: Web Services (Cloudflare R2 hosting) | T1583.006 |
+
+---
+
+## 4. Verdict
+
+**True Positive: Credential Phishing.** The email impersonates Microsoft from a lookalike domain, fails every sender-authentication check, and links to a VirusTotal-confirmed phishing page that is likely an OWA credential harvester.
+
+---
+
+## 5. Recommended Response
+
+1. **Contain:** block the domain, sender and URL at the email gateway and web proxy.
+2. **Scope:** search mail logs for other recipients of mail from `microsoft[.]xyz` or containing the R2 URL, and purge it from every mailbox.
+3. **Check for compromise:** review proxy and DNS logs to see whether Emp01 (or anyone else) visited the URL.
+4. **If the link was clicked:** reset the user's password right away, revoke active sessions, enforce MFA, and review sign-in logs for unusual activity.
+5. **Awareness:** brief the user and report the URL to Cloudflare's abuse team.
+
+---
+
+## 6. Lessons Learned
+
+- **Check the real domain, not the display name.** `microsoft.xyz` ≠ `microsoft.com`.
+- **SPF/DKIM/DMARC results are strong evidence.** A DMARC fail on a "Microsoft" email is a major red flag.
+- **Never open suspicious links or emails directly.** Read the `.eml` as text and use reputation services (VirusTotal) for URLs.
+- **Not every IP is an IOC.** Shared CDN/cloud IPs must not be blocked.
+- **Defang indicators** (`hxxp`, `[.]`) in reports so nobody clicks them by accident.
+
+---
+
+*This case was completed in a training cyber range. All indicators come from the lab scenario and are shared for educational purposes.*
